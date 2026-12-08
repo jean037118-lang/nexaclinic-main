@@ -158,18 +158,22 @@ function mapAptToDb(a: any) {
   };
 }
 
-// O Supabase (PostgREST) devolve no máximo 1000 linhas por requisição
-// (db-max-rows). Como a lista vem ordenada por data crescente, quando a tabela
-// passa de 1000 registros os MAIS NOVOS (ex.: 2027) são cortados da resposta e
-// "somem" da agenda ao recarregar. Por isso buscamos em páginas até acabar.
+// O Supabase (PostgREST) limita o número de linhas por requisição (padrão 1000,
+// configurável em Settings > API > Max rows). Como a lista vem ordenada por data
+// crescente, quando a tabela passa desse limite os MAIS NOVOS (ex.: 2027) são
+// cortados da resposta e "somem" da agenda ao recarregar. Por isso buscamos em
+// páginas, avançando pelo que o servidor realmente devolveu, até chegar ao total.
 const AGENDAMENTOS_PAGE_SIZE = 1000;
 
 export async function listarAgendamentos() {
   const rows: any[] = [];
-  for (let from = 0; ; from += AGENDAMENTOS_PAGE_SIZE) {
-    const { data, error } = await supabase
+  let total: number | null = null;
+
+  while (total === null || rows.length < total) {
+    const from = rows.length;
+    const { data, error, count } = await supabase
       .from("agendamentos")
-      .select("*")
+      .select("*", { count: "exact" })
       .order("date")
       .order("start_time")
       .order("id") // desempate estável: evita pular/duplicar linhas entre páginas
@@ -180,9 +184,13 @@ export async function listarAgendamentos() {
       // Falha no meio: devolve [] para não sincronizar uma lista parcial
       return [];
     }
-    rows.push(...(data || []));
-    if (!data || data.length < AGENDAMENTOS_PAGE_SIZE) break;
+    if (typeof count === "number") total = count;
+    if (!data || data.length === 0) break; // nada mais a buscar
+    rows.push(...data);
+    if (total === null) break;
   }
+
+  console.info(`[agenda] agendamentos carregados: ${rows.length} de ${total ?? "?"}`);
   return rows.map(mapAptFromDb);
 }
 

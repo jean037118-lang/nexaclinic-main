@@ -158,18 +158,32 @@ function mapAptToDb(a: any) {
   };
 }
 
-export async function listarAgendamentos() {
-  const { data, error } = await supabase
-    .from("agendamentos")
-    .select("*")
-    .order("date")
-    .order("start_time");
+// O Supabase (PostgREST) devolve no máximo 1000 linhas por requisição
+// (db-max-rows). Como a lista vem ordenada por data crescente, quando a tabela
+// passa de 1000 registros os MAIS NOVOS (ex.: 2027) são cortados da resposta e
+// "somem" da agenda ao recarregar. Por isso buscamos em páginas até acabar.
+const AGENDAMENTOS_PAGE_SIZE = 1000;
 
-  if (error) {
-    console.error("Erro ao listar agendamentos:", error);
-    return [];
+export async function listarAgendamentos() {
+  const rows: any[] = [];
+  for (let from = 0; ; from += AGENDAMENTOS_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("agendamentos")
+      .select("*")
+      .order("date")
+      .order("start_time")
+      .order("id") // desempate estável: evita pular/duplicar linhas entre páginas
+      .range(from, from + AGENDAMENTOS_PAGE_SIZE - 1);
+
+    if (error) {
+      console.error("Erro ao listar agendamentos:", error);
+      // Falha no meio: devolve [] para não sincronizar uma lista parcial
+      return [];
+    }
+    rows.push(...(data || []));
+    if (!data || data.length < AGENDAMENTOS_PAGE_SIZE) break;
   }
-  return (data || []).map(mapAptFromDb);
+  return rows.map(mapAptFromDb);
 }
 
 export async function criarAgendamento(apt: any) {
